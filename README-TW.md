@@ -155,6 +155,11 @@ cargo run --example version
 - **Scale**：Scaler 含 ScalerConfig builder、4 種實作內插核（`nearest`、`bilinear`、`bicubic`、`lanczos`）、色彩空間定義（BT.601/BT.709/BT.2020/RGB，limited/full range），以及 `Yuv420P`/`Yuv422P`/`Yuv444P`/`Nv12`/`Nv21` → packed RGB/BGR/RGBA 1:1 快速路徑
 - **Resample**：Resampler 含 ResamplerConfig、支援 `U8`/`S16`/`S32`/`F32`/`F64` 與 planar（`S16P`/`S32P`/`F32P`/`F64P`）輸入、加權 `ChannelMapping` 矩陣混音（含 5.1 → stereo 降混）與抖動方法
 - **Player 與 GUI**：`rsmpeg-player` 統一背景播放引擎（feature-gated `backend-symphonia`、`backend-openh264`、`audio-rodio`、`pure-rust`、`native-only`；原生 `rsmpeg-format` + 純 Rust `FlacDecoder`/`MjpegDecoder`/`RawVideoDecoder`/`PCMAudioDecoder` 管線、OpenH264 與 Symphonia 後端回退、`DecoderInfo` 管線回報與單幀步進）及 `rsmpeg-gui` GPUI 桌面播放器（詳見 [docs/gui.md](docs/gui.md)）
+- **桌面播放器功能**（`rsmpeg-gui`，詳見 [docs/gui.md](docs/gui.md)）：
+  - 記住設定（音量、靜音、循環、隨機播放、畫面比例、字幕、語言）於 `settings.json`，支援續播，歡迎畫面顯示最近開啟清單
+  - 沉浸式全螢幕（控制列與游標自動隱藏）、右鍵選單、中鍵切換全螢幕，以及 `Ctrl+G` 跳轉到時間對話框（`90`、`1:30`、`1h2m3s`、`50%`）
+  - M3U/M3U8 播放清單儲存／載入、資料夾遞迴掃描與自然排序、播放清單搜尋
+  - 畫面控制（飽和度、色相、Gamma、強制比例、縮放）、統計資訊疊層（`Shift+I`）、`0.25x`–`4.0x` 速度預設與單幀後退（`,`）
 - **CLI**：`probe`（支援 JSON/verbose 輸出）、`decode`（純 Rust 解碼 FLAC/MJPEG/PCM/RawVideo/SRT/WebVTT，支援 `.wav`/`.ppm` 匯出與 `--max-frames`）、`transcode`（純 Rust `.flac`/`.wav` → `.wav` 音訊重採樣/混音與 `.avi`/`.mp4`/`.y4m` → `.y4m` 視訊縮放/格式轉換）、`play`、`gui`、`list-formats`（同時列出 demuxer 與 muxer）、`list-codecs`
 
 ### 🚧 進行中

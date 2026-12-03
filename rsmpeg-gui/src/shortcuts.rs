@@ -51,6 +51,12 @@ pub enum ShortcutAction {
     ToggleToolsMenu,
     TakeScreenshot,
     ToggleShortcutsHelp,
+    GoToTime,
+    CycleForcedAspect,
+    ZoomIn,
+    ZoomOut,
+    ToggleStats,
+    StepFrameBackward,
 }
 
 /// Platform-agnostic key press snapshot for shortcut matching.
@@ -90,6 +96,7 @@ pub fn map_key_to_action(input: KeyInput<'_>) -> Option<ShortcutAction> {
         }
         return match key_lower.as_str() {
             "o" => Some(ShortcutAction::OpenFile),
+            "g" => Some(ShortcutAction::GoToTime),
             "left" | "arrowleft" => Some(ShortcutAction::SeekBackwardFine),
             "right" | "arrowright" => Some(ShortcutAction::SeekForwardFine),
             _ => None,
@@ -131,10 +138,21 @@ pub fn map_key_to_action(input: KeyInput<'_>) -> Option<ShortcutAction> {
         }),
         "n" | "pagedown" => Some(ShortcutAction::NextTrack),
         "p" | "pageup" => Some(ShortcutAction::PrevTrack),
-        "i" => Some(ShortcutAction::ToggleInfoPanel),
+        "i" => Some(if input.shift {
+            ShortcutAction::ToggleStats
+        } else {
+            ShortcutAction::ToggleInfoPanel
+        }),
         "l" => Some(ShortcutAction::TogglePlaylistPanel),
         "v" => Some(ShortcutAction::ToggleVideoTrackMenu),
-        "a" => Some(ShortcutAction::ToggleAudioTrackMenu),
+        "a" => Some(if input.shift {
+            ShortcutAction::CycleForcedAspect
+        } else {
+            ShortcutAction::ToggleAudioTrackMenu
+        }),
+        "=" | "+" | "plus" | "equal" => Some(ShortcutAction::ZoomIn),
+        "-" | "minus" => Some(ShortcutAction::ZoomOut),
+        "," => Some(ShortcutAction::StepFrameBackward),
         "g" => Some(ShortcutAction::ToggleLocale),
         "[" => Some(ShortcutAction::SpeedDown),
         "]" => Some(ShortcutAction::SpeedUp),
@@ -386,6 +404,73 @@ mod tests {
         assert_eq!(
             map_key_to_action(KeyInput::plain("f1")),
             Some(ShortcutAction::ToggleShortcutsHelp)
+        );
+    }
+
+    #[test]
+    fn maps_player_parity_shortcuts() {
+        let shifted = |key| KeyInput {
+            key,
+            ctrl: false,
+            alt: false,
+            shift: true,
+            meta: false,
+        };
+        let ctrled = |key| KeyInput {
+            key,
+            ctrl: true,
+            alt: false,
+            shift: false,
+            meta: false,
+        };
+        assert_eq!(
+            map_key_to_action(ctrled("g")),
+            Some(ShortcutAction::GoToTime)
+        );
+        // Plain G keeps toggling the language.
+        assert_eq!(
+            map_key_to_action(KeyInput::plain("g")),
+            Some(ShortcutAction::ToggleLocale)
+        );
+        assert_eq!(
+            map_key_to_action(shifted("a")),
+            Some(ShortcutAction::CycleForcedAspect)
+        );
+        assert_eq!(
+            map_key_to_action(KeyInput::plain("a")),
+            Some(ShortcutAction::ToggleAudioTrackMenu)
+        );
+        assert_eq!(
+            map_key_to_action(KeyInput::plain("=")),
+            Some(ShortcutAction::ZoomIn)
+        );
+        assert_eq!(
+            map_key_to_action(shifted("=")),
+            Some(ShortcutAction::ZoomIn)
+        );
+        assert_eq!(
+            map_key_to_action(KeyInput::plain("+")),
+            Some(ShortcutAction::ZoomIn)
+        );
+        assert_eq!(
+            map_key_to_action(KeyInput::plain("-")),
+            Some(ShortcutAction::ZoomOut)
+        );
+        assert_eq!(
+            map_key_to_action(shifted("i")),
+            Some(ShortcutAction::ToggleStats)
+        );
+        assert_eq!(
+            map_key_to_action(KeyInput::plain("i")),
+            Some(ShortcutAction::ToggleInfoPanel)
+        );
+        assert_eq!(
+            map_key_to_action(KeyInput::plain(",")),
+            Some(ShortcutAction::StepFrameBackward)
+        );
+        assert_eq!(
+            map_key_to_action(KeyInput::plain(".")),
+            Some(ShortcutAction::StepFrameForward)
         );
     }
 }

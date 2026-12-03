@@ -29,6 +29,11 @@ pub fn bg_surface() -> Rgba {
     rgb(0x141923)
 }
 
+/// Surface colour at ~92 % opacity for chrome drawn over the video (fullscreen bars, OSD).
+pub fn surface_overlay() -> Rgba {
+    rgba(0x141923eb)
+}
+
 pub fn bg_elevated() -> Rgba {
     rgb(0x1c2331)
 }

@@ -1228,11 +1228,16 @@ fn run_native_inner(
                                                 // Scale wait time by playback_rate; cap so bad PTS cannot freeze.
                                                 let scaled_wait = duration
                                                     .div_f64(playback_rate.max(MIN_PLAYBACK_RATE));
-                                                let mut rem =
-                                                    scaled_wait.min(Duration::from_millis(500));
-                                                while rem > Duration::ZERO {
+                                                let deadline = Instant::now()
+                                                    + scaled_wait.min(Duration::from_millis(500));
+                                                // Sleep against an absolute deadline in chunks so
+                                                // commands stay responsive; never accumulate
+                                                // per-chunk oversleep.
+                                                while let Some(rem) = deadline
+                                                    .checked_duration_since(Instant::now())
+                                                    .filter(|r| !r.is_zero())
+                                                {
                                                     thread::sleep(rem.min(MAX_PACE_SLEEP));
-                                                    rem = rem.saturating_sub(MAX_PACE_SLEEP);
                                                     match cmd_rx.try_recv() {
                                                         Ok(
                                                             PlayerCommand::Stop { .. }

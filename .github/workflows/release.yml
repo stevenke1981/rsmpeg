@@ -1,0 +1,151 @@
+# Release build for rsmpeg.
+#
+# - Pushing an annotated tag `vX.Y.Z` builds release archives for Windows,
+#   Linux and macOS and attaches them to a single DRAFT GitHub Release whose
+#   body is `docs/releases/vX.Y.Z.md` (the notes file must exist in the tagged
+#   commit). Publishing the draft is a deliberate manual step.
+# - Pull requests that touch this file run the build matrix only (no release),
+#   so changes to the packaging can be verified before a tag is cut.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libasound2-dev \
+            libwayland-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxcb-render0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcursor-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libvulkan-dev \
+            libssl-dev
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          # The workspace version lives in the root manifest's [workspace.package].
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          test -n "${version}" || { echo "::error::could not read workspace version"; exit 1; }
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF}" == refs/tags/v* && "${GITHUB_REF_NAME}" != "v${version}" ]]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match workspace version ${version}"
+            exit 1
+          fi
+
+      - name: Build release binaries
+        run: cargo build --release --locked --target ${{ matrix.target }} -p rsmpeg-cli -p rsmpeg-gui
+
+      - name: Smoke-test CLI binary
+        shell: bash
+        run: |
+          "target/${{ matrix.target }}/release/rsmpeg" --version
+          "target/${{ matrix.target }}/release/rsmpeg" list-formats
+
+      - name: Package archive
+        id: package
+        shell: bash
+        run: |
+          name="rsmpeg-v${{ steps.version.outputs.version }}-${{ matrix.target }}"
+          bin="target/${{ matrix.target }}/release"
+          mkdir -p "stage/${name}"
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            cp "${bin}/rsmpeg.exe" "${bin}/rsmpeg-gui.exe" "stage/${name}/"
+          else
+            cp "${bin}/rsmpeg" "${bin}/rsmpeg-gui" "stage/${name}/"
+          fi
+          cp README.md README-TW.md "stage/${name}/"
+          cp docs/gui.md "stage/${name}/GUI.md"
+          mkdir -p out
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            (cd stage && 7z a -tzip "../out/${name}.zip" "${name}" > /dev/null)
+            echo "asset=${name}.zip" >> "$GITHUB_OUTPUT"
+          else
+            tar -C stage -czf "out/${name}.tar.gz" "${name}"
+            echo "asset=${name}.tar.gz" >> "$GITHUB_OUTPUT"
+          fi
+          ls -l out
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.asset }}
+          path: out/${{ steps.package.outputs.asset }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          test -f "${notes}" || { echo "::error::missing ${notes}"; exit 1; }
+          ls -l dist
+          gh release create "${GITHUB_REF_NAME}" \
+            --draft \
+            --verify-tag \
+            --title "rsmpeg ${GITHUB_REF_NAME}" \
+            --notes-file "${notes}" \
+            dist/*

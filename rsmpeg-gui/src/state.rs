@@ -18,10 +18,10 @@ use crate::media_info::MediaInfo;
 use crate::playlist::{
     is_subtitle_extension, is_supported_media_extension, Playlist, RepeatMode, SUBTITLE_EXTENSIONS,
 };
-use crate::video::VideoTransform;
+use crate::video::{ForcedAspect, VideoTransform, ZOOM_MIN};
 
 /// Preset playback speed steps offered by the UI and `[` / `]` shortcuts.
-pub const PLAYBACK_RATES: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+pub const PLAYBACK_RATES: &[f64] = &[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];
 
 /// Number of historical audio amplitude bars displayed on the audio-only stage.
 pub const WAVEFORM_BARS: usize = 48;
@@ -234,6 +234,26 @@ pub struct PlaybackUiState {
     pub osd_message: Option<String>,
     pub osd_expires_at: Option<Instant>,
     pub show_shortcuts_help: bool,
+    /// Fullscreen chrome (top bar, controls, cursor) currently auto-hidden.
+    pub chrome_hidden: bool,
+    /// Open stage context menu anchored at a window position (already clamped).
+    pub context_menu: Option<(f32, f32)>,
+    /// Text of the open "Go to time" dialog (`None` = closed).
+    pub goto_input: Option<String>,
+    /// Playlist search filter text.
+    pub playlist_filter: String,
+    /// Whether key presses are captured by the playlist filter field.
+    pub playlist_filter_focused: bool,
+    /// IME composing range (UTF-8 bytes) inside the active text field.
+    pub text_marked: Option<std::ops::Range<usize>>,
+    /// Statistics overlay visibility.
+    pub show_stats: bool,
+    /// Forced display aspect ratio.
+    pub forced_aspect: ForcedAspect,
+    /// Video zoom in percent ([`crate::video::ZOOM_MIN`]..=[`crate::video::ZOOM_MAX`]).
+    pub zoom_percent: u16,
+    /// Remember and resume playback positions.
+    pub resume_enabled: bool,
 }
 
 impl Default for PlaybackUiState {
@@ -295,6 +315,40 @@ impl PlaybackUiState {
             osd_message: None,
             osd_expires_at: None,
             show_shortcuts_help: false,
+            chrome_hidden: false,
+            context_menu: None,
+            goto_input: None,
+            playlist_filter: String::new(),
+            playlist_filter_focused: false,
+            text_marked: None,
+            show_stats: false,
+            forced_aspect: ForcedAspect::Auto,
+            zoom_percent: ZOOM_MIN,
+            resume_enabled: true,
+        }
+    }
+
+    /// Whether a text-entry field currently captures the keyboard.
+    pub fn has_text_entry_focus(&self) -> bool {
+        self.goto_input.is_some() || self.playlist_filter_focused
+    }
+
+    /// Whether any menu, modal, popover or side panel is open.
+    pub fn overlay_open(&self) -> bool {
+        self.open_track_menu != TrackMenu::None
+            || self.show_shortcuts_help
+            || self.active_panel != SidePanel::None
+            || self.context_menu.is_some()
+            || self.goto_input.is_some()
+    }
+
+    /// Snapshot of the inputs that decide fullscreen chrome visibility.
+    pub fn chrome_context(&self) -> ChromeContext {
+        ChromeContext {
+            fullscreen: self.is_fullscreen,
+            playing: self.status == PlaybackStatus::Playing,
+            overlay_open: self.overlay_open(),
+            scrubbing: self.scrubbing,
         }
     }
 
@@ -856,12 +910,11 @@ pub fn fraction_from_pointer(mouse_x: f32, track_left: f32, track_width: f32) ->
 
 /// Convert packed RGBA8 pixels into BGRA8 pixel order expected by `gpui::RenderImage`.
 pub fn rgba_to_bgra_bytes(rgba: &[u8]) -> Vec<u8> {
-    let mut bgra = Vec::with_capacity(rgba.len());
-    for chunk in rgba.as_chunks::<4>().0 {
-        bgra.push(chunk[2]); // B
-        bgra.push(chunk[1]); // G
-        bgra.push(chunk[0]); // R
-        bgra.push(chunk[3]); // A
+    // One bulk copy plus an in-place R/B swap (much cheaper than per-byte pushes).
+    let whole = rgba.len() - rgba.len() % 4;
+    let mut bgra = rgba[..whole].to_vec();
+    for px in bgra.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
     }
     bgra
 }
@@ -1044,6 +1097,267 @@ pub fn expand_dropped_items(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Option<PathBu
     (media, subtitle)
 }
 
+/// Idle time after which fullscreen chrome auto-hides.
+pub const CHROME_HIDE_DELAY: Duration = Duration::from_secs(3);
+
+/// Inputs for the fullscreen chrome auto-hide decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChromeContext {
+    pub fullscreen: bool,
+    pub playing: bool,
+    pub overlay_open: bool,
+    pub scrubbing: bool,
+}
+
+/// Whether the top bar / controls / cursor should be shown.
+///
+/// `now` and `last_activity` are monotonic offsets from any common epoch.
+pub fn chrome_visible(now: Duration, last_activity: Duration, ctx: ChromeContext) -> bool {
+    if !ctx.fullscreen || !ctx.playing || ctx.overlay_open || ctx.scrubbing {
+        return true;
+    }
+    now.saturating_sub(last_activity) < CHROME_HIDE_DELAY
+}
+
+/// Place a popup menu's top-left corner: open towards the bottom-right of the click point,
+/// flip left / up when it would overflow, then clamp so the box stays inside the window.
+pub fn clamp_menu_position(
+    x: f32,
+    y: f32,
+    menu_w: f32,
+    menu_h: f32,
+    win_w: f32,
+    win_h: f32,
+) -> (f32, f32) {
+    let x = if x + menu_w > win_w && x - menu_w >= 0.0 {
+        x - menu_w
+    } else {
+        x
+    };
+    let y = if y + menu_h > win_h && y - menu_h >= 0.0 {
+        y - menu_h
+    } else {
+        y
+    };
+    let max_x = (win_w - menu_w).max(0.0);
+    let max_y = (win_h - menu_h).max(0.0);
+    (x.clamp(0.0, max_x), y.clamp(0.0, max_y))
+}
+
+/// Duration of one video frame for `fps` (falls back to 1/30 s when unknown or invalid).
+pub fn frame_duration(fps: Option<f64>) -> Duration {
+    match fps {
+        Some(f) if f.is_finite() && (1.0..=1000.0).contains(&f) => Duration::from_secs_f64(1.0 / f),
+        _ => Duration::from_secs_f64(1.0 / 30.0),
+    }
+}
+
+/// Target position for stepping one frame backwards.
+pub fn frame_back_target(position: Duration, fps: Option<f64>) -> Duration {
+    position.saturating_sub(frame_duration(fps))
+}
+
+/// Result of feeding one key press into a single-line text field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextKeyOutcome {
+    /// The buffer changed (or a valid key was consumed).
+    Edited,
+    /// Enter pressed.
+    Submit,
+    /// Escape pressed.
+    Cancel,
+    /// Key not consumed by the field.
+    Ignored,
+}
+
+/// Apply a key press to a text buffer. `typed` is the produced character text, if any.
+pub fn apply_text_key(
+    buf: &mut String,
+    key: &str,
+    typed: Option<&str>,
+    accept: impl Fn(char) -> bool,
+    max_len: usize,
+) -> TextKeyOutcome {
+    match key.to_ascii_lowercase().as_str() {
+        "enter" | "return" => return TextKeyOutcome::Submit,
+        "escape" | "esc" => return TextKeyOutcome::Cancel,
+        "backspace" => {
+            buf.pop();
+            return TextKeyOutcome::Edited;
+        }
+        "space" => {
+            if accept(' ') && buf.chars().count() < max_len {
+                buf.push(' ');
+                return TextKeyOutcome::Edited;
+            }
+            return TextKeyOutcome::Ignored;
+        }
+        _ => {}
+    }
+    let text = match typed {
+        Some(t) if !t.is_empty() => t,
+        _ if key.chars().count() == 1 => key,
+        _ => return TextKeyOutcome::Ignored,
+    };
+    let mut changed = false;
+    for c in text.chars() {
+        if c.is_control() || !accept(c) || buf.chars().count() >= max_len {
+            continue;
+        }
+        buf.push(c);
+        changed = true;
+    }
+    if changed {
+        TextKeyOutcome::Edited
+    } else {
+        TextKeyOutcome::Ignored
+    }
+}
+
+#[cfg(test)]
+mod parity_tests {
+    use super::*;
+
+    fn ctx(fullscreen: bool, playing: bool) -> ChromeContext {
+        ChromeContext {
+            fullscreen,
+            playing,
+            overlay_open: false,
+            scrubbing: false,
+        }
+    }
+
+    #[test]
+    fn chrome_hides_only_in_idle_fullscreen_playback() {
+        let t0 = Duration::from_secs(10);
+        let later = t0 + CHROME_HIDE_DELAY;
+        assert!(chrome_visible(t0, t0, ctx(true, true)));
+        assert!(chrome_visible(
+            t0 + Duration::from_secs(2),
+            t0,
+            ctx(true, true)
+        ));
+        assert!(!chrome_visible(later, t0, ctx(true, true)));
+        assert!(chrome_visible(later, t0, ctx(false, true)));
+        assert!(chrome_visible(later, t0, ctx(true, false)));
+        let mut c = ctx(true, true);
+        c.overlay_open = true;
+        assert!(chrome_visible(later, t0, c));
+        let mut c = ctx(true, true);
+        c.scrubbing = true;
+        assert!(chrome_visible(later, t0, c));
+        // Activity in the "future" (clock skew) keeps chrome visible.
+        assert!(chrome_visible(t0, later, ctx(true, true)));
+    }
+
+    #[test]
+    fn overlay_state_feeds_chrome_context() {
+        let mut st = PlaybackUiState::new();
+        st.is_fullscreen = true;
+        st.status = PlaybackStatus::Playing;
+        assert!(!st.chrome_context().overlay_open);
+        st.context_menu = Some((1.0, 2.0));
+        assert!(st.chrome_context().overlay_open);
+        st.context_menu = None;
+        st.goto_input = Some(String::new());
+        assert!(st.overlay_open());
+        assert!(st.has_text_entry_focus());
+        st.goto_input = None;
+        st.playlist_filter_focused = true;
+        assert!(st.has_text_entry_focus());
+    }
+
+    #[test]
+    fn menu_position_is_clamped_inside_window() {
+        assert_eq!(
+            clamp_menu_position(10.0, 20.0, 100.0, 50.0, 800.0, 600.0),
+            (10.0, 20.0)
+        );
+        // Flips up/left when opened near the bottom-right corner.
+        assert_eq!(
+            clamp_menu_position(790.0, 590.0, 100.0, 50.0, 800.0, 600.0),
+            (690.0, 540.0)
+        );
+        // Not enough room to flip: clamped so the whole menu stays visible.
+        assert_eq!(
+            clamp_menu_position(10.0, 300.0, 100.0, 415.0, 800.0, 576.0),
+            (10.0, 161.0)
+        );
+        assert_eq!(
+            clamp_menu_position(-5.0, -5.0, 100.0, 50.0, 800.0, 600.0),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            clamp_menu_position(50.0, 50.0, 900.0, 700.0, 800.0, 600.0),
+            (0.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn frame_back_uses_fps_or_fallback() {
+        let pos = Duration::from_secs(1);
+        let back = frame_back_target(pos, Some(25.0));
+        assert_eq!(back, pos - Duration::from_millis(40));
+        let back = frame_back_target(pos, None);
+        assert!((pos - back).as_secs_f64() - 1.0 / 30.0 < 1e-9);
+        assert_eq!(
+            frame_back_target(Duration::ZERO, Some(25.0)),
+            Duration::ZERO
+        );
+        assert_eq!(frame_duration(Some(f64::NAN)), frame_duration(None));
+        assert_eq!(frame_duration(Some(0.0)), frame_duration(None));
+    }
+
+    #[test]
+    fn text_key_editing() {
+        let accept = |c: char| c.is_ascii_digit() || c == ':';
+        let mut buf = String::new();
+        assert_eq!(
+            apply_text_key(&mut buf, "1", None, accept, 4),
+            TextKeyOutcome::Edited
+        );
+        assert_eq!(
+            apply_text_key(&mut buf, ";", Some(":"), accept, 4),
+            TextKeyOutcome::Edited
+        );
+        assert_eq!(buf, "1:");
+        assert_eq!(
+            apply_text_key(&mut buf, "a", None, accept, 4),
+            TextKeyOutcome::Ignored
+        );
+        assert_eq!(
+            apply_text_key(&mut buf, "left", None, accept, 4),
+            TextKeyOutcome::Ignored
+        );
+        apply_text_key(&mut buf, "3", None, accept, 4);
+        apply_text_key(&mut buf, "0", None, accept, 4);
+        assert_eq!(
+            apply_text_key(&mut buf, "5", None, accept, 4),
+            TextKeyOutcome::Ignored
+        );
+        assert_eq!(buf, "1:30");
+        assert_eq!(
+            apply_text_key(&mut buf, "backspace", None, accept, 4),
+            TextKeyOutcome::Edited
+        );
+        assert_eq!(buf, "1:3");
+        assert_eq!(
+            apply_text_key(&mut buf, "enter", None, accept, 4),
+            TextKeyOutcome::Submit
+        );
+        assert_eq!(
+            apply_text_key(&mut buf, "escape", None, accept, 4),
+            TextKeyOutcome::Cancel
+        );
+        let mut any = String::new();
+        assert_eq!(
+            apply_text_key(&mut any, "space", None, |_| true, 8),
+            TextKeyOutcome::Edited
+        );
+        assert_eq!(any, " ");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -1081,13 +1395,19 @@ mod tests {
         assert!((st.playback_rate - 1.0).abs() < 1e-6);
         assert!((st.step_rate_up() - 1.25).abs() < 1e-6);
         assert!((st.step_rate_up() - 1.5).abs() < 1e-6);
+        assert!((st.step_rate_up() - 1.75).abs() < 1e-6);
         assert!((st.step_rate_up() - 2.0).abs() < 1e-6);
+        assert!((st.step_rate_up() - 3.0).abs() < 1e-6);
+        assert!((st.step_rate_up() - 4.0).abs() < 1e-6);
         // Saturates at highest preset.
-        assert!((st.step_rate_up() - 2.0).abs() < 1e-6);
-        // Cycling wraps back to 0.5x.
-        assert!((st.cycle_rate() - 0.5).abs() < 1e-6);
+        assert!((st.step_rate_up() - 4.0).abs() < 1e-6);
+        // Cycling wraps back to 0.25x.
+        assert!((st.cycle_rate() - 0.25).abs() < 1e-6);
         // Step down saturates at lowest preset.
-        assert!((st.step_rate_down() - 0.5).abs() < 1e-6);
+        assert!((st.step_rate_down() - 0.25).abs() < 1e-6);
+        assert!(PLAYBACK_RATES
+            .iter()
+            .all(|r| (MIN_PLAYBACK_RATE..=MAX_PLAYBACK_RATE).contains(r)));
     }
 
     #[test]

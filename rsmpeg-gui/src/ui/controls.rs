@@ -13,7 +13,11 @@ use crate::format_time::{format_duration, format_rate, format_volume_percent};
 use crate::i18n::UiStrings;
 use crate::playlist::RepeatMode;
 use crate::state::{format_track_label_for, PlaybackStatus, PlaybackUiState, TrackMenu};
-use crate::ui::{aspect_mode_label, repeat_mode_label, subtitle_size_label, theme, PlayerView};
+use crate::ui::{
+    aspect_mode_label, forced_aspect_label, repeat_mode_label, subtitle_size_label, theme,
+    PictureAdjust, PlayerView,
+};
+use crate::video::{ForcedAspect, ZOOM_MIN};
 
 /// Render the full bottom playback control deck.
 pub fn render_controls(
@@ -21,6 +25,7 @@ pub fn render_controls(
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     volume_bounds: Rc<Cell<Bounds<Pixels>>>,
     strings: &UiStrings,
+    overlay: bool,
     cx: &mut Context<PlayerView>,
 ) -> AnyElement {
     let has_media = state.playlist.current_item().is_some();
@@ -36,7 +41,11 @@ pub fn render_controls(
         .gap_2()
         .px_4()
         .py_3()
-        .bg(theme::bg_surface())
+        .bg(if overlay {
+            theme::surface_overlay()
+        } else {
+            theme::bg_surface()
+        })
         .border_t_1()
         .border_color(theme::border_subtle())
         .child(render_seek_row(state, seek_bounds, has_media, cx))
@@ -131,6 +140,12 @@ fn render_seek_row(
                 .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _window, cx| {
                     this.update_seek_hover(ev.position.x, cx);
                 }))
+                .on_scroll_wheel(
+                    cx.listener(|this, ev: &gpui::ScrollWheelEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.handle_seek_wheel(ev, window, cx);
+                    }),
+                )
                 .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
                     if !*hovered {
                         this.clear_seek_hover(cx);
@@ -982,6 +997,7 @@ pub fn render_track_menu_popover(
 pub fn render_tools_popover(
     state: &PlaybackUiState,
     strings: &UiStrings,
+    max_height: f32,
     cx: &mut Context<PlayerView>,
 ) -> Option<AnyElement> {
     if state.open_track_menu != TrackMenu::Tools {
@@ -1034,10 +1050,12 @@ pub fn render_tools_popover(
             .bottom(px(86.0))
             .right(px(16.0))
             .w(px(376.0))
+            .max_h(px(max_height.max(120.0)))
+            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_2p5()
-            .p_3()
+            .gap_2()
+            .p_2p5()
             .rounded_lg()
             .bg(theme::bg_elevated())
             .border_1()
@@ -1106,6 +1124,18 @@ pub fn render_tools_popover(
                                 |this, _, cx| this.cycle_aspect_mode(cx),
                             ))
                             .child(tool_chip_btn(
+                                "tool-forced-aspect-btn",
+                                format!(
+                                    "{}: {}",
+                                    strings.forced_aspect_label,
+                                    forced_aspect_label(strings, state.forced_aspect)
+                                ),
+                                state.forced_aspect != ForcedAspect::Auto,
+                                true,
+                                cx,
+                                |this, _, cx| this.cycle_forced_aspect(cx),
+                            ))
+                            .child(tool_chip_btn(
                                 "tool-rotate-btn",
                                 rotate_label,
                                 vt.rotation_deg != 0,
@@ -1146,6 +1176,46 @@ pub fn render_tools_popover(
                         |this, window, cx| this.adjust_contrast(-10, window, cx),
                         |this, window, cx| this.adjust_contrast(10, window, cx),
                     ))
+                    .child(stepper_row(
+                        "tool-saturation",
+                        strings.saturation_label,
+                        format!("{}%", vt.saturation),
+                        cx,
+                        |this, window, cx| {
+                            this.adjust_picture(PictureAdjust::Saturation, -10, window, cx)
+                        },
+                        |this, window, cx| {
+                            this.adjust_picture(PictureAdjust::Saturation, 10, window, cx)
+                        },
+                    ))
+                    .child(stepper_row(
+                        "tool-hue",
+                        strings.hue_label,
+                        format!("{:+}°", vt.hue),
+                        cx,
+                        |this, window, cx| this.adjust_picture(PictureAdjust::Hue, -10, window, cx),
+                        |this, window, cx| this.adjust_picture(PictureAdjust::Hue, 10, window, cx),
+                    ))
+                    .child(stepper_row(
+                        "tool-gamma",
+                        strings.gamma_label,
+                        format!("{:.2}", f32::from(vt.gamma) / 100.0),
+                        cx,
+                        |this, window, cx| {
+                            this.adjust_picture(PictureAdjust::Gamma, -10, window, cx)
+                        },
+                        |this, window, cx| {
+                            this.adjust_picture(PictureAdjust::Gamma, 10, window, cx)
+                        },
+                    ))
+                    .child(stepper_row(
+                        "tool-zoom",
+                        strings.zoom_label,
+                        format!("{}%", state.zoom_percent),
+                        cx,
+                        |this, _, cx| this.adjust_zoom(-PlayerView::zoom_step(), cx),
+                        |this, _, cx| this.adjust_zoom(PlayerView::zoom_step(), cx),
+                    ))
                     .child(
                         div()
                             .flex()
@@ -1155,7 +1225,9 @@ pub fn render_tools_popover(
                                 "tool-video-reset-btn",
                                 strings.reset_filters_btn,
                                 false,
-                                !vt.is_identity(),
+                                !vt.is_identity()
+                                    || state.zoom_percent != ZOOM_MIN
+                                    || state.forced_aspect != ForcedAspect::Auto,
                                 cx,
                                 |this, window, cx| this.reset_video_filters(window, cx),
                             ))
@@ -1288,6 +1360,14 @@ pub fn render_tools_popover(
                                 (state.playback_rate - 1.0).abs() > 0.01,
                                 cx,
                                 |this, _, cx| this.reset_playback_rate(cx),
+                            ))
+                            .child(tool_chip_btn(
+                                "tool-resume-btn",
+                                strings.resume_toggle,
+                                state.resume_enabled,
+                                true,
+                                cx,
+                                |this, _, cx| this.toggle_resume_playback(cx),
                             )),
                     ),
             )

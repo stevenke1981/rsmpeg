@@ -158,6 +158,11 @@ cargo run --example version
 - **Scale**: Scaler with ScalerConfig builder, 4 active interpolation kernels (`nearest`, `bilinear`, `bicubic`, `lanczos`), color space definitions (BT.601/BT.709/BT.2020/RGB, limited/full range), and 1:1 fast paths for `Yuv420P`/`Yuv422P`/`Yuv444P`/`Nv12`/`Nv21` → packed RGB/BGR/RGBA
 - **Resample**: Resampler with ResamplerConfig, `U8`/`S16`/`S32`/`F32`/`F64` + planar (`S16P`/`S32P`/`F32P`/`F64P`) input support, weighted `ChannelMapping` matrix downmix (including 5.1 → stereo), and dithering methods
 - **Player & GUI**: `rsmpeg-player` unified playback worker (feature-gated `backend-symphonia`, `backend-openh264`, `audio-rodio`, `pure-rust`, `native-only`; native `rsmpeg-format` + pure-Rust `FlacDecoder`/`MjpegDecoder`/`RawVideoDecoder`/`PCMAudioDecoder` pipeline, OpenH264 & Symphonia fallback, `DecoderInfo` reporting, frame-stepping) and `rsmpeg-gui` GPUI desktop player (see [docs/gui.md](docs/gui.md))
+- **Desktop player features** (`rsmpeg-gui`, see [docs/gui.md](docs/gui.md)):
+  - Remembered settings (volume, mute, repeat, shuffle, aspect, subtitles, language) in `settings.json`, resume playback, and a recent-files list on the welcome screen
+  - Immersive fullscreen (controls and cursor auto-hide), right-click context menu, middle-click fullscreen, and a `Ctrl+G` go-to-time dialog (`90`, `1:30`, `1h2m3s`, `50%`)
+  - M3U/M3U8 playlist save/load, recursive folder scan with natural sorting, and playlist search
+  - Picture controls (saturation, hue, gamma, forced aspect ratio, zoom), a statistics overlay (`Shift+I`), speed presets from 0.25x to 4.0x, and frame-back stepping (`,`)
 - **CLI**: `probe` (JSON/verbose), `decode` (pure-Rust FLAC/MJPEG/PCM/RawVideo/SRT/WebVTT decoding with `.wav`/`.ppm` export and `--max-frames`), `transcode` (pure-Rust `.flac`/`.wav` → `.wav` audio resampling/remixing and `.avi`/`.mp4`/`.y4m` → `.y4m` video scaling/conversion), `play`, `gui`, `list-formats` (demuxers + muxers), `list-codecs`
 
 ### 🚧 In Progress
