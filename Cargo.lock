@@ -5609,7 +5609,7 @@ checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "rsmpeg"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rsmpeg-codec",
  "rsmpeg-filter",
@@ -5623,7 +5623,7 @@ dependencies = [
 
 [[package]]
 name = "rsmpeg-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "acme-core",
  "acme-layout",
@@ -5645,7 +5645,7 @@ dependencies = [
 
 [[package]]
 name = "rsmpeg-codec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bitflags 2.13.0",
  "bytes",
@@ -5656,7 +5656,7 @@ dependencies = [
 
 [[package]]
 name = "rsmpeg-filter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rsmpeg-codec",
  "rsmpeg-util",
@@ -5666,7 +5666,7 @@ dependencies = [
 
 [[package]]
 name = "rsmpeg-format"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "rsmpeg-codec",
@@ -5678,7 +5678,7 @@ dependencies = [
 
 [[package]]
 name = "rsmpeg-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "gpui",
@@ -5686,6 +5686,8 @@ dependencies = [
  "rfd",
  "rsmpeg",
  "rsmpeg-player",
+ "serde",
+ "serde_json",
  "smallvec",
  "tracing",
  "tracing-subscriber",
@@ -5693,7 +5695,7 @@ dependencies = [
 
 [[package]]
 name = "rsmpeg-player"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "openh264",
  "rodio",
@@ -5709,7 +5711,7 @@ dependencies = [
 
 [[package]]
 name = "rsmpeg-resample"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rsmpeg-codec",
  "rsmpeg-util",
@@ -5718,7 +5720,7 @@ dependencies = [
 
 [[package]]
 name = "rsmpeg-scale"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bitflags 2.13.0",
  "rsmpeg-codec",
@@ -5728,7 +5730,7 @@ dependencies = [
 
 [[package]]
 name = "rsmpeg-util"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bitflags 2.13.0",
  "serde",
