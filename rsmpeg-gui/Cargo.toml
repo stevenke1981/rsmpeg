@@ -18,6 +18,8 @@ rsmpeg = { path = "../rsmpeg" }
 rsmpeg-player = { path = "../rsmpeg-player" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 smallvec = "1"
+serde.workspace = true
+serde_json.workspace = true
 rfd = "0.15"
 clap = { workspace = true, features = ["derive"] }
 tracing.workspace = true

@@ -11,6 +11,7 @@ use crate::format_time::{
 use crate::i18n::{Locale, UiStrings};
 use crate::media_info::{MediaInfo, StreamMediaKind, StreamSummary};
 use crate::playlist::RepeatMode;
+use crate::playlist_io::filter_indices;
 use crate::state::{DecoderSummary, PlaybackUiState, SidePanel};
 use crate::ui::{repeat_mode_label, theme, PlayerView};
 
@@ -18,12 +19,13 @@ use crate::ui::{repeat_mode_label, theme, PlayerView};
 pub fn render_side_panel(
     state: &PlaybackUiState,
     strings: &UiStrings,
+    filter_anchor: Option<AnyElement>,
     cx: &mut Context<PlayerView>,
 ) -> Option<AnyElement> {
     match state.active_panel {
         SidePanel::None => None,
         SidePanel::MediaInfo => Some(render_media_info_panel(state, strings, cx)),
-        SidePanel::Playlist => Some(render_playlist_panel(state, strings, cx)),
+        SidePanel::Playlist => Some(render_playlist_panel(state, strings, filter_anchor, cx)),
     }
 }
 
@@ -56,6 +58,9 @@ fn render_panel_shell(
                 .border_color(theme::border_subtle())
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
                         .text_sm()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme::text_primary())
@@ -64,6 +69,7 @@ fn render_panel_shell(
                 .child(
                     div()
                         .flex()
+                        .flex_none()
                         .flex_row()
                         .items_center()
                         .gap_1()
@@ -489,16 +495,40 @@ fn playlist_reorder_btn(
 fn render_playlist_panel(
     state: &PlaybackUiState,
     strings: &UiStrings,
+    filter_anchor: Option<AnyElement>,
     cx: &mut Context<PlayerView>,
 ) -> AnyElement {
     let count = state.playlist.len();
-    let title = format!("{} ({count})", strings.playlist_title);
+    let filter_active = !state.playlist_filter.trim().is_empty();
+    let visible: Vec<usize> = if filter_active {
+        let names: Vec<&str> = state
+            .playlist
+            .items()
+            .iter()
+            .map(|it| it.display_name.as_str())
+            .collect();
+        filter_indices(&names, &state.playlist_filter)
+    } else {
+        (0..count).collect()
+    };
+    let title = if filter_active {
+        format!("{} ({} / {count})", strings.playlist_title, visible.len())
+    } else {
+        format!("{} ({count})", strings.playlist_title)
+    };
 
+    // Action buttons get their own wrapping row so nothing clips in either locale.
     let header_actions = div()
         .flex()
+        .flex_none()
         .flex_row()
+        .flex_wrap()
         .items_center()
         .gap_1()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(theme::border_subtle())
         .child(
             div()
                 .id("playlist-add-btn")
@@ -533,6 +563,42 @@ fn render_playlist_panel(
                 }))
                 .child(format!("+ {}", strings.playlist_add_folder)),
         )
+        .child(
+            div()
+                .id("playlist-load-btn")
+                .px_1p5()
+                .py_0p5()
+                .rounded_sm()
+                .bg(theme::bg_elevated())
+                .hover(|s| s.bg(theme::bg_hover()))
+                .text_xs()
+                .text_color(theme::text_primary())
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.focus_root(window);
+                    this.load_playlist_dialog(window, cx);
+                }))
+                .child(strings.playlist_load_btn),
+        )
+        .when(count > 0, |el| {
+            el.child(
+                div()
+                    .id("playlist-save-btn")
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_sm()
+                    .bg(theme::bg_elevated())
+                    .hover(|s| s.bg(theme::bg_hover()))
+                    .text_xs()
+                    .text_color(theme::text_primary())
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.focus_root(window);
+                        this.save_playlist_dialog(window, cx);
+                    }))
+                    .child(strings.playlist_save_btn),
+            )
+        })
         .when(count > 0, |el| {
             el.child(
                 div()
@@ -583,6 +649,74 @@ fn render_playlist_panel(
             |this, cx| this.toggle_shuffle(cx),
         ));
 
+    let filter_focused = state.playlist_filter_focused;
+    let filter_text = if state.playlist_filter.is_empty() && !filter_focused {
+        strings.playlist_search_placeholder.to_string()
+    } else if filter_focused {
+        format!("{}▏", state.playlist_filter)
+    } else {
+        state.playlist_filter.clone()
+    };
+    let filter_bar = div()
+        .flex()
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap_1p5()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(theme::border_subtle())
+        .child(
+            div()
+                .id("playlist-filter-field")
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(theme::bg_canvas())
+                .border_1()
+                .border_color(if filter_focused {
+                    theme::accent()
+                } else {
+                    theme::border_subtle()
+                })
+                .text_xs()
+                .text_color(if state.playlist_filter.is_empty() {
+                    theme::text_muted()
+                } else {
+                    theme::text_primary()
+                })
+                .truncate()
+                .cursor_text()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.focus_root(window);
+                    this.focus_playlist_filter(cx);
+                }))
+                .child(filter_text)
+                .when_some(filter_anchor, |el, anchor| el.child(anchor)),
+        )
+        .when(filter_active, |el| {
+            el.child(
+                div()
+                    .id("playlist-filter-clear")
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_sm()
+                    .hover(|s| s.bg(theme::bg_hover()))
+                    .text_xs()
+                    .text_color(theme::text_muted())
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.focus_root(window);
+                        this.clear_playlist_filter(cx);
+                    }))
+                    .child("✕"),
+            )
+        });
+
     let current_idx = state.playlist.current_index();
 
     let list_body: AnyElement = if state.playlist.is_empty() {
@@ -598,11 +732,10 @@ fn render_playlist_panel(
             .child(strings.playlist_empty)
             .into_any_element()
     } else {
-        let rows: Vec<AnyElement> = state
-            .playlist
-            .items()
+        let items = state.playlist.items();
+        let rows: Vec<AnyElement> = visible
             .iter()
-            .enumerate()
+            .filter_map(|&idx| items.get(idx).map(|item| (idx, item)))
             .map(|(idx, item)| {
                 let is_active = current_idx == Some(idx);
                 let name = item.display_name.clone();
@@ -696,22 +829,24 @@ fn render_playlist_panel(
                             .flex_row()
                             .items_center()
                             .gap_0p5()
-                            .child(playlist_reorder_btn(
-                                "playlist-up",
-                                idx,
-                                "↑",
-                                can_move_up,
-                                true,
-                                cx,
-                            ))
-                            .child(playlist_reorder_btn(
-                                "playlist-down",
-                                idx,
-                                "↓",
-                                can_move_down,
-                                false,
-                                cx,
-                            ))
+                            .when(!filter_active, |el| {
+                                el.child(playlist_reorder_btn(
+                                    "playlist-up",
+                                    idx,
+                                    "↑",
+                                    can_move_up,
+                                    true,
+                                    cx,
+                                ))
+                                .child(playlist_reorder_btn(
+                                    "playlist-down",
+                                    idx,
+                                    "↓",
+                                    can_move_down,
+                                    false,
+                                    cx,
+                                ))
+                            })
                             .child(
                                 div()
                                     .id(("playlist-remove", idx))
@@ -752,9 +887,11 @@ fn render_playlist_panel(
         .flex_col()
         .flex_1()
         .min_h_0()
+        .child(header_actions)
         .child(mode_toolbar)
+        .when(count > 0, |el| el.child(filter_bar))
         .child(list_body)
         .into_any_element();
 
-    render_panel_shell(title, Some(header_actions), body, cx)
+    render_panel_shell(title, None, body, cx)
 }

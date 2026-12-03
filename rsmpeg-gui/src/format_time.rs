@@ -111,6 +111,34 @@ pub fn format_volume_percent(volume: f32) -> String {
     format!("{pct}%")
 }
 
+/// Shorten `s` to at most `max_chars` characters by dropping its START (keeps the tail,
+/// e.g. the informative end of a folder path), prefixing "…".
+pub fn truncate_start(s: &str, max_chars: usize) -> String {
+    let count = s.chars().count();
+    if count <= max_chars {
+        return s.to_string();
+    }
+    if max_chars == 0 {
+        return String::new();
+    }
+    let keep = max_chars - 1;
+    let tail: String = s.chars().skip(count - keep).collect();
+    format!("…{tail}")
+}
+
+#[cfg(test)]
+mod truncate_tests {
+    use super::truncate_start;
+
+    #[test]
+    fn truncate_start_keeps_tail() {
+        assert_eq!(truncate_start("abc", 5), "abc");
+        assert_eq!(truncate_start("C:/videos/movies/2024", 8), "…es/2024");
+        assert_eq!(truncate_start("中文資料夾路徑", 4), "…夾路徑");
+        assert_eq!(truncate_start("abc", 0), "");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

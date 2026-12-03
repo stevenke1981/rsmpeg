@@ -196,6 +196,40 @@ pub struct UiStrings {
     pub help_btn: &'static str,
     pub shortcuts_title: &'static str,
     pub shortcuts_rows: &'static [(&'static str, &'static str)],
+
+    // Player parity: resume, recent, go-to, stats, playlist I/O, picture
+    pub resumed_from: &'static str,
+    pub recent_title: &'static str,
+    pub recent_clear: &'static str,
+    pub recent_missing: &'static str,
+    pub resume_toggle: &'static str,
+    pub goto_title: &'static str,
+    pub goto_hint: &'static str,
+    pub goto_invalid: &'static str,
+    pub goto_placeholder: &'static str,
+    pub stats_title: &'static str,
+    pub stats_resolution: &'static str,
+    pub stats_fps: &'static str,
+    pub stats_frames: &'static str,
+    pub stats_frame_interval: &'static str,
+    pub stats_position: &'static str,
+    pub context_menu_title: &'static str,
+    pub playlist_save_btn: &'static str,
+    pub playlist_load_btn: &'static str,
+    pub playlist_save_dialog_title: &'static str,
+    pub playlist_load_dialog_title: &'static str,
+    pub playlist_file_filter: &'static str,
+    pub playlist_search_placeholder: &'static str,
+    pub playlist_saved: &'static str,
+    pub playlist_save_failed: &'static str,
+    pub playlist_load_failed: &'static str,
+    pub saturation_label: &'static str,
+    pub hue_label: &'static str,
+    pub gamma_label: &'static str,
+    pub forced_aspect_label: &'static str,
+    pub forced_aspect_auto: &'static str,
+    pub zoom_label: &'static str,
+    pub step_back_osd: &'static str,
 }
 
 /// Traditional Chinese (Taiwan) localization table.
@@ -346,6 +380,38 @@ pub const ZH_TW: UiStrings = UiStrings {
 
     remaining_time_tooltip: "點擊切換剩餘 / 總時長",
     volume_osd: "音量",
+    resumed_from: "已從此處繼續播放",
+    recent_title: "最近開啟",
+    recent_clear: "清除",
+    recent_missing: "檔案不存在",
+    resume_toggle: "記住播放位置",
+    goto_title: "跳轉到時間",
+    goto_hint: "格式：90 · 1:30 · 01:02:03.5 · 1h2m3s · 50%",
+    goto_invalid: "無效的時間",
+    goto_placeholder: "輸入時間…",
+    stats_title: "統計資訊",
+    stats_resolution: "解析度",
+    stats_fps: "顯示幀率",
+    stats_frames: "總幀數",
+    stats_frame_interval: "平均幀間隔",
+    stats_position: "播放位置",
+    context_menu_title: "右鍵選單",
+    playlist_save_btn: "儲存清單",
+    playlist_load_btn: "載入清單",
+    playlist_save_dialog_title: "儲存播放清單",
+    playlist_load_dialog_title: "載入播放清單",
+    playlist_file_filter: "M3U 播放清單",
+    playlist_search_placeholder: "搜尋播放清單…",
+    playlist_saved: "已儲存播放清單",
+    playlist_save_failed: "播放清單儲存失敗",
+    playlist_load_failed: "播放清單載入失敗",
+    saturation_label: "飽和度",
+    hue_label: "色相",
+    gamma_label: "Gamma",
+    forced_aspect_label: "強制比例",
+    forced_aspect_auto: "自動",
+    zoom_label: "縮放",
+    step_back_osd: "單幀後退",
     help_btn: "快捷鍵",
     shortcuts_title: "鍵盤與滑鼠快捷鍵",
     shortcuts_rows: &[
@@ -354,7 +420,7 @@ pub const ZH_TW: UiStrings = UiStrings {
         ("Shift + ← / →", "快退 / 快進 30 秒"),
         ("Ctrl + ← / →", "精準微調 ±1 秒"),
         ("0 – 9", "跳轉至 0% – 90% 進度"),
-        (".", "單幀前進"),
+        (", / .", "單幀後退 / 單幀前進"),
         ("↑ / ↓ / 滾輪", "調整音量 ±5%"),
         ("M", "靜音 / 取消靜音"),
         ("[ / ] / Backspace", "降速 / 加速 / 重設 1.0x"),
@@ -369,6 +435,15 @@ pub const ZH_TW: UiStrings = UiStrings {
         ("O / Ctrl + O", "開啟媒體檔案"),
         ("G / ? / F1", "切換語言 / 快捷鍵說明"),
         ("S / Esc", "停止播放 / 關閉彈窗或退出全螢幕"),
+        ("Ctrl + G", "跳轉到指定時間"),
+        (
+            "Shift + A",
+            "切換強制畫面比例（自動 / 16:9 / 4:3 / 21:9 / 1:1）",
+        ),
+        ("= / -", "放大 / 縮小畫面（100% – 300%）"),
+        ("Shift + I", "顯示或隱藏統計資訊"),
+        ("右鍵", "開啟常用操作選單"),
+        ("進度條上滾輪", "快退 / 快進 5 秒"),
     ],
 };
 
@@ -521,6 +596,38 @@ pub const EN_US: UiStrings = UiStrings {
 
     remaining_time_tooltip: "Click to toggle remaining / total time",
     volume_osd: "Volume",
+    resumed_from: "Resumed from",
+    recent_title: "Recent Files",
+    recent_clear: "Clear",
+    recent_missing: "File not found",
+    resume_toggle: "Resume playback",
+    goto_title: "Go to Time",
+    goto_hint: "Formats: 90 · 1:30 · 01:02:03.5 · 1h2m3s · 50%",
+    goto_invalid: "Invalid time",
+    goto_placeholder: "Type a time…",
+    stats_title: "Statistics",
+    stats_resolution: "Resolution",
+    stats_fps: "Rendered FPS",
+    stats_frames: "Total frames",
+    stats_frame_interval: "Mean frame interval",
+    stats_position: "Position",
+    context_menu_title: "Context Menu",
+    playlist_save_btn: "Save List",
+    playlist_load_btn: "Load List",
+    playlist_save_dialog_title: "Save Playlist",
+    playlist_load_dialog_title: "Load Playlist",
+    playlist_file_filter: "M3U Playlist",
+    playlist_search_placeholder: "Search playlist…",
+    playlist_saved: "Playlist saved",
+    playlist_save_failed: "Playlist save failed",
+    playlist_load_failed: "Playlist load failed",
+    saturation_label: "Saturation",
+    hue_label: "Hue",
+    gamma_label: "Gamma",
+    forced_aspect_label: "Forced aspect",
+    forced_aspect_auto: "Auto",
+    zoom_label: "Zoom",
+    step_back_osd: "Frame back",
     help_btn: "Shortcuts",
     shortcuts_title: "Keyboard & Mouse Shortcuts",
     shortcuts_rows: &[
@@ -529,7 +636,7 @@ pub const EN_US: UiStrings = UiStrings {
         ("Shift + ← / →", "Seek ±30s"),
         ("Ctrl + ← / →", "Fine Seek ±1s"),
         ("0 – 9", "Jump to 0% – 90%"),
-        (".", "Step Forward 1 Frame"),
+        (", / .", "Step Back / Forward 1 Frame"),
         ("↑ / ↓ / Wheel", "Volume ±5%"),
         ("M", "Mute / Unmute"),
         ("[ / ] / Backspace", "Speed - / + / Reset 1.0x"),
@@ -544,6 +651,15 @@ pub const EN_US: UiStrings = UiStrings {
         ("O / Ctrl + O", "Open Media File"),
         ("G / ? / F1", "Toggle Language / Shortcuts Help"),
         ("S / Esc", "Stop / Close Overlay or Exit Fullscreen"),
+        ("Ctrl + G", "Go to Time"),
+        (
+            "Shift + A",
+            "Cycle Forced Aspect (Auto / 16:9 / 4:3 / 21:9 / 1:1)",
+        ),
+        ("= / -", "Zoom In / Out (100% – 300%)"),
+        ("Shift + I", "Toggle Statistics"),
+        ("Right-Click", "Context Menu"),
+        ("Wheel on Seek Bar", "Seek ±5s"),
     ],
 };
 
@@ -631,6 +747,38 @@ mod tests {
             assert!(!s.help_btn.is_empty());
             assert!(!s.shortcuts_title.is_empty());
             assert!(!s.shortcuts_rows.is_empty());
+            assert!(!s.resumed_from.is_empty());
+            assert!(!s.recent_title.is_empty());
+            assert!(!s.recent_clear.is_empty());
+            assert!(!s.recent_missing.is_empty());
+            assert!(!s.resume_toggle.is_empty());
+            assert!(!s.goto_title.is_empty());
+            assert!(!s.goto_hint.is_empty());
+            assert!(!s.goto_invalid.is_empty());
+            assert!(!s.goto_placeholder.is_empty());
+            assert!(!s.stats_title.is_empty());
+            assert!(!s.stats_resolution.is_empty());
+            assert!(!s.stats_fps.is_empty());
+            assert!(!s.stats_frames.is_empty());
+            assert!(!s.stats_frame_interval.is_empty());
+            assert!(!s.stats_position.is_empty());
+            assert!(!s.context_menu_title.is_empty());
+            assert!(!s.playlist_save_btn.is_empty());
+            assert!(!s.playlist_load_btn.is_empty());
+            assert!(!s.playlist_save_dialog_title.is_empty());
+            assert!(!s.playlist_load_dialog_title.is_empty());
+            assert!(!s.playlist_file_filter.is_empty());
+            assert!(!s.playlist_search_placeholder.is_empty());
+            assert!(!s.playlist_saved.is_empty());
+            assert!(!s.playlist_save_failed.is_empty());
+            assert!(!s.playlist_load_failed.is_empty());
+            assert!(!s.saturation_label.is_empty());
+            assert!(!s.hue_label.is_empty());
+            assert!(!s.gamma_label.is_empty());
+            assert!(!s.forced_aspect_label.is_empty());
+            assert!(!s.forced_aspect_auto.is_empty());
+            assert!(!s.zoom_label.is_empty());
+            assert!(!s.step_back_osd.is_empty());
             for (key, desc) in s.shortcuts_rows {
                 assert!(!key.is_empty());
                 assert!(!desc.is_empty());

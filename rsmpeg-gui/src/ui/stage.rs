@@ -1,22 +1,40 @@
 //! Video viewport, audio-only visualizer stage, welcome screen, and alert banners.
 
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, img, prelude::*, px, rgba, AnyElement, Context, InteractiveElement, IntoElement,
-    MouseButton, ObjectFit, ParentElement, RenderImage, ScrollWheelEvent, Styled,
+    canvas, div, img, prelude::*, px, rgba, AnyElement, Bounds, Context, InteractiveElement,
+    IntoElement, MouseButton, ObjectFit, ParentElement, Pixels, RenderImage, ScrollWheelEvent,
+    Styled,
 };
 
 use crate::format_time::{format_channels_for, format_sample_rate};
 use crate::i18n::UiStrings;
+use crate::settings::RecentEntry;
 use crate::state::{AspectMode, PlaybackStatus, PlaybackUiState};
-use crate::ui::{theme, PlayerView};
+use crate::ui::{overlays, theme, PlayerView};
+use crate::video::{compute_display_size, ForcedAspect, ZOOM_MIN};
+
+/// Extra view data the stage needs beyond [`PlaybackUiState`].
+pub struct StageExtras<'a> {
+    pub recent: &'a [RecentEntry],
+    pub recent_missing: &'a HashSet<PathBuf>,
+    pub stats_lines: Option<Vec<(&'static str, String)>>,
+    pub stage_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Input-handler anchor for the "Go to time" field (when it is open).
+    pub text_anchor: Option<AnyElement>,
+}
 
 /// Render the central media viewport (video canvas, audio stage, welcome screen, overlays, or error view).
 pub fn render_stage(
     state: &PlaybackUiState,
     current_frame: Option<&Arc<RenderImage>>,
     strings: &UiStrings,
+    extras: StageExtras<'_>,
     cx: &mut Context<PlayerView>,
 ) -> AnyElement {
     let has_loaded_item = state.playlist.current_item().is_some();
@@ -27,9 +45,28 @@ pub fn render_stage(
     };
 
     let body: AnyElement = if !has_loaded_item && state.error_message.is_none() {
-        render_welcome(strings, cx)
+        let recent =
+            overlays::render_recent_list(extras.recent, extras.recent_missing, strings, cx);
+        render_welcome(strings, recent, cx)
     } else if let Some(frame) = current_frame {
-        render_video_canvas(frame.clone(), object_fit, cx)
+        let bounds = extras.stage_bounds.get();
+        let size = frame.size(0);
+        let display = if state.forced_aspect == ForcedAspect::Auto && state.zoom_percent <= ZOOM_MIN
+        {
+            None
+        } else {
+            let (w, h) = compute_display_size(
+                size.width.0 as f32,
+                size.height.0 as f32,
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+                state.aspect_mode,
+                state.forced_aspect,
+                state.zoom_percent,
+            );
+            (w > 0.0 && h > 0.0).then_some((w, h))
+        };
+        render_video_canvas(frame.clone(), object_fit, display, cx)
     } else if state.status == PlaybackStatus::Error {
         render_error_stage(state, strings, cx)
     } else if state.is_audio_only_stage() {
@@ -42,6 +79,11 @@ pub fn render_stage(
         .active_subtitle_text()
         .map(|text| render_subtitle_overlay(text, state.subtitle_size.font_px()));
     let osd_toast = state.osd_message.clone().map(render_osd_toast);
+    let goto_modal = overlays::render_goto_modal(state, strings, extras.text_anchor, cx);
+    let stats_overlay = extras
+        .stats_lines
+        .map(|lines| overlays::render_stats_overlay(lines, strings.stats_title));
+    let stage_bounds = extras.stage_bounds;
     let help_modal = if state.show_shortcuts_help {
         Some(render_shortcuts_modal(strings, cx))
     } else {
@@ -70,6 +112,19 @@ pub fn render_stage(
                 this.clear_seek_hover(cx);
             }
         }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+                this.focus_root(window);
+                this.open_context_menu(ev.position, window, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(|this, _ev: &gpui::MouseDownEvent, window, cx| {
+                this.toggle_fullscreen(window, cx);
+            }),
+        )
         .when(
             state.error_message.is_some() && current_frame.is_some(),
             |el| {
@@ -100,9 +155,22 @@ pub fn render_stage(
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
+                .overflow_hidden()
+                .child(
+                    canvas(
+                        move |bounds, _window, _cx| {
+                            stage_bounds.set(bounds);
+                        },
+                        |_bounds, (), _window, _cx| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
                 .child(body)
+                .when_some(stats_overlay, |el, stats| el.child(stats))
                 .when_some(subtitle_overlay, |el, sub| el.child(sub))
                 .when_some(osd_toast, |el, toast| el.child(toast))
+                .when_some(goto_modal, |el, modal| el.child(modal))
                 .when_some(help_modal, |el, modal| el.child(modal)),
         )
         .into_any_element()
@@ -111,8 +179,21 @@ pub fn render_stage(
 fn render_video_canvas(
     frame: Arc<RenderImage>,
     object_fit: ObjectFit,
+    display_size: Option<(f32, f32)>,
     cx: &mut Context<PlayerView>,
 ) -> AnyElement {
+    let image = match display_size {
+        Some((w, h)) => img(frame)
+            .flex_none()
+            .w(px(w))
+            .h(px(h))
+            .object_fit(ObjectFit::Fill)
+            .into_any_element(),
+        None => img(frame)
+            .size_full()
+            .object_fit(object_fit)
+            .into_any_element(),
+    };
     div()
         .id("video-canvas")
         .flex()
@@ -120,6 +201,7 @@ fn render_video_canvas(
         .items_center()
         .justify_center()
         .bg(theme::bg_canvas())
+        .overflow_hidden()
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
@@ -130,7 +212,7 @@ fn render_video_canvas(
                 }
             }),
         )
-        .child(img(frame).size_full().object_fit(object_fit))
+        .child(image)
         .into_any_element()
 }
 
@@ -174,7 +256,7 @@ fn render_osd_toast(message: String) -> AnyElement {
                 .px_3p5()
                 .py_1p5()
                 .rounded_full()
-                .bg(rgba(0x141923eb))
+                .bg(theme::surface_overlay())
                 .border_1()
                 .border_color(theme::border_strong())
                 .shadow_md()
@@ -318,41 +400,55 @@ fn render_shortcuts_modal(strings: &UiStrings, cx: &mut Context<PlayerView>) -> 
         .into_any_element()
 }
 
-fn render_welcome(strings: &UiStrings, cx: &mut Context<PlayerView>) -> AnyElement {
+fn render_welcome(
+    strings: &UiStrings,
+    recent: Option<AnyElement>,
+    cx: &mut Context<PlayerView>,
+) -> AnyElement {
+    // With recent files shown, drop the decorative icon and the secondary hints so the card
+    // fits the stage even at the minimum window size; the card itself also scrolls.
+    let compact = recent.is_some();
     div()
         .flex()
         .flex_col()
         .size_full()
         .items_center()
         .justify_center()
-        .p_6()
+        .p_4()
         .child(
             div()
+                .id("welcome-card")
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap_4()
-                .max_w(px(520.0))
-                .p_8()
+                .gap(px(if compact { 10.0 } else { 16.0 }))
+                .w(px(520.0))
+                .max_w_full()
+                .max_h_full()
+                .overflow_y_scroll()
+                .p(px(if compact { 20.0 } else { 32.0 }))
                 .rounded_xl()
                 .bg(theme::bg_surface())
                 .border_1()
                 .border_color(theme::border_subtle())
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(64.0))
-                        .h(px(64.0))
-                        .rounded_full()
-                        .bg(theme::accent_soft())
-                        .border_1()
-                        .border_color(theme::accent())
-                        .text_2xl()
-                        .text_color(theme::accent())
-                        .child("▶"),
-                )
+                .when(!compact, |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .w(px(64.0))
+                            .h(px(64.0))
+                            .rounded_full()
+                            .bg(theme::accent_soft())
+                            .border_1()
+                            .border_color(theme::accent())
+                            .text_2xl()
+                            .text_color(theme::accent())
+                            .child("▶"),
+                    )
+                })
                 .child(
                     div()
                         .text_xl()
@@ -370,7 +466,8 @@ fn render_welcome(strings: &UiStrings, cx: &mut Context<PlayerView>) -> AnyEleme
                 .child(
                     div()
                         .id("welcome-open-btn")
-                        .mt_2()
+                        .flex_none()
+                        .mt_1()
                         .px_6()
                         .py_2p5()
                         .rounded_lg()
@@ -385,26 +482,29 @@ fn render_welcome(strings: &UiStrings, cx: &mut Context<PlayerView>) -> AnyEleme
                         }))
                         .child(strings.open_file_btn),
                 )
-                .child(
-                    div()
-                        .mt_1()
-                        .text_xs()
-                        .text_color(theme::text_muted())
-                        .text_center()
-                        .child(strings.drop_overlay_hint),
-                )
-                .child(
-                    div()
-                        .mt_2()
-                        .pt_3()
-                        .w_full()
-                        .border_t_1()
-                        .border_color(theme::border_subtle())
-                        .text_xs()
-                        .text_color(theme::text_muted())
-                        .text_center()
-                        .child(strings.shortcuts_hint),
-                ),
+                .when(!compact, |el| {
+                    el.child(
+                        div()
+                            .mt_1()
+                            .text_xs()
+                            .text_color(theme::text_muted())
+                            .text_center()
+                            .child(strings.drop_overlay_hint),
+                    )
+                    .child(
+                        div()
+                            .mt_2()
+                            .pt_3()
+                            .w_full()
+                            .border_t_1()
+                            .border_color(theme::border_subtle())
+                            .text_xs()
+                            .text_color(theme::text_muted())
+                            .text_center()
+                            .child(strings.shortcuts_hint),
+                    )
+                })
+                .when_some(recent, |el, list| el.child(list)),
         )
         .into_any_element()
 }
