@@ -2,8 +2,10 @@
 //!
 //! Converts AVCC (length-prefixed) samples to Annex B via
 //! [`crate::h264_bitstream`], then decodes to tightly packed YUV420P
-//! [`Frame`]s. PTS is preserved best-effort with a FIFO of input packet
-//! timestamps (no full B-frame reorder map yet).
+//! [`Frame`]s. OpenH264 returns pictures in display order (B-frame reordering
+//! happens inside the decoder), while packets arrive in decode order, so each
+//! output picture is stamped with the SMALLEST outstanding input timestamp
+//! (see [`pop_output_pts`]) rather than the oldest one.
 
 use std::collections::VecDeque;
 
@@ -24,7 +26,8 @@ pub struct OpenH264Decoder {
     sps_pps_prefix: Option<Vec<u8>>,
     sps_pps_sent: bool,
     pending: VecDeque<Frame>,
-    /// Best-effort PTS FIFO: one entry per successfully submitted packet.
+    /// Outstanding input timestamps: one entry per successfully submitted packet
+    /// whose picture has not been output yet (consumed smallest-first).
     pts_queue: VecDeque<Option<i64>>,
     last_time_base: Rational,
     eof: bool,
@@ -100,7 +103,7 @@ impl OpenH264Decoder {
         self.pts_queue.push_back(pts);
         match self.decoder.decode(annex_b) {
             Ok(Some(yuv)) => {
-                let out_pts = self.pts_queue.pop_front().unwrap_or(None);
+                let out_pts = pop_output_pts(&mut self.pts_queue);
                 let frame = yuv_to_frame(&yuv, out_pts, self.last_time_base);
                 self.update_params_from_frame(&frame);
                 self.pending.push_back(frame);
@@ -125,7 +128,7 @@ impl OpenH264Decoder {
         match self.decoder.flush_remaining() {
             Ok(frames) => {
                 for yuv in frames {
-                    let pts = self.pts_queue.pop_front().unwrap_or(None);
+                    let pts = pop_output_pts(&mut self.pts_queue);
                     owned.push(yuv_to_frame(&yuv, pts, time_base));
                 }
             }
@@ -217,6 +220,31 @@ impl Decoder for OpenH264Decoder {
 
     fn get_parameters(&self) -> CodecParameters {
         self.params.clone()
+    }
+}
+
+/// Upper bound on outstanding timestamps; entries beyond this (e.g. left behind by
+/// packets that never produced a picture) are discarded oldest-first.
+const MAX_OUTSTANDING_PTS: usize = 32;
+
+/// Timestamp for the next picture leaving the decoder.
+///
+/// The decoder emits pictures in presentation order, so the next picture's PTS is
+/// the smallest timestamp still outstanding. Falls back to FIFO when any entry is
+/// missing a timestamp (nothing to sort by).
+fn pop_output_pts(queue: &mut VecDeque<Option<i64>>) -> Option<i64> {
+    while queue.len() > MAX_OUTSTANDING_PTS {
+        queue.pop_front();
+    }
+    if queue.iter().all(Option::is_some) {
+        let idx = queue
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, p)| p.unwrap_or(i64::MAX))
+            .map(|(i, _)| i)?;
+        queue.remove(idx).flatten()
+    } else {
+        queue.pop_front().flatten()
     }
 }
 
@@ -629,5 +657,36 @@ mod tests {
         // reset() makes it usable again.
         dec.reset().unwrap();
         assert!(dec.send_packet(Some(&pkt)).is_ok());
+    }
+
+    #[test]
+    fn output_pts_follow_presentation_order_for_b_frame_streams() {
+        // Decode order I0 P3 B1 B2 P6 B4 B5 with a 1-picture decoder delay.
+        let decode_order = [0i64, 3, 1, 2, 6, 4, 5];
+        let mut q = VecDeque::new();
+        let mut out = Vec::new();
+        for (n, pts) in decode_order.iter().enumerate() {
+            q.push_back(Some(*pts));
+            if n >= 1 {
+                out.push(pop_output_pts(&mut q));
+            }
+        }
+        while !q.is_empty() {
+            out.push(pop_output_pts(&mut q));
+        }
+        let out: Vec<i64> = out.into_iter().map(Option::unwrap).collect();
+        assert_eq!(out, vec![0, 1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn output_pts_fall_back_to_fifo_and_stay_bounded() {
+        let mut q: VecDeque<Option<i64>> = VecDeque::from(vec![Some(5), None, Some(1)]);
+        assert_eq!(pop_output_pts(&mut q), Some(5));
+        assert_eq!(pop_output_pts(&mut q), None);
+        assert_eq!(pop_output_pts(&mut q), Some(1));
+        assert_eq!(pop_output_pts(&mut q), None);
+        let mut q: VecDeque<Option<i64>> = (0..100).map(Some).collect();
+        assert_eq!(pop_output_pts(&mut q), Some(68));
+        assert!(q.len() < MAX_OUTSTANDING_PTS);
     }
 }
