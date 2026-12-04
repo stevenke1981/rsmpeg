@@ -23,6 +23,9 @@ use crate::player::{EventSender, MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE};
 use crate::video_scheduler::{ScheduleAction, VideoScheduler};
 
 const MAX_PACE_SLEEP: Duration = Duration::from_millis(12);
+/// After this many back-to-back late drops one frame is shown anyway, so a
+/// timeline that fell behind never freezes the picture and position outright.
+const MAX_CONSECUTIVE_LATE_DROPS: u32 = 12;
 const MAX_AUDIO_QUEUE_SOURCES: usize = 48;
 const AUDIO_LEVEL_INTERVAL: Duration = Duration::from_millis(40);
 const AUDIO_ONLY_LEAD_LIMIT: Duration = Duration::from_millis(250);
@@ -586,6 +589,9 @@ fn run_native_inner(
     let assumed_frame_dur = 1.0 / 30.0;
     // ~50 ms late-drop threshold (VideoScheduler::new default).
     let mut video_scheduler = VideoScheduler::new();
+    // Consecutive late drops; bounded so a lagging timeline degrades to a
+    // low-rate slideshow instead of freezing the picture and position.
+    let mut consecutive_late_drops = 0u32;
     let mut drop_until: Option<Duration> = None;
     let mut last_dropped_frame: Option<(rsmpeg_codec::Frame, Duration)> = None;
     // Precise-seek target still to be reached by the audio stream.
@@ -1222,7 +1228,12 @@ fn run_native_inner(
                                         let now = playback_clock.now();
                                         match video_scheduler.schedule(frame_pts, now) {
                                             ScheduleAction::DropLate => {
-                                                present = false;
+                                                consecutive_late_drops += 1;
+                                                present = consecutive_late_drops
+                                                    >= MAX_CONSECUTIVE_LATE_DROPS;
+                                                if present {
+                                                    consecutive_late_drops = 0;
+                                                }
                                             }
                                             ScheduleAction::Wait { duration } => {
                                                 // Scale wait time by playback_rate; cap so bad PTS cannot freeze.
@@ -1263,9 +1274,11 @@ fn run_native_inner(
                                                 if present {
                                                     video_scheduler.mark_displayed();
                                                 }
+                                                consecutive_late_drops = 0;
                                             }
                                             ScheduleAction::Display => {
                                                 present = true;
+                                                consecutive_late_drops = 0;
                                             }
                                         }
                                     }

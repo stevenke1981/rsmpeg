@@ -29,6 +29,9 @@ pub struct OpenH264Decoder {
     /// Outstanding input timestamps: one entry per successfully submitted packet
     /// whose picture has not been output yet (consumed smallest-first).
     pts_queue: VecDeque<Option<i64>>,
+    /// PTS stamped on the most recently output picture; entries at or below it
+    /// belong to pictures the decoder will never output and are discarded.
+    last_out_pts: Option<i64>,
     last_time_base: Rational,
     eof: bool,
 }
@@ -73,6 +76,7 @@ impl OpenH264Decoder {
             sps_pps_sent: false,
             pending: VecDeque::new(),
             pts_queue: VecDeque::new(),
+            last_out_pts: None,
             last_time_base: Rational::new(1, 1000),
             eof: false,
         })
@@ -103,7 +107,7 @@ impl OpenH264Decoder {
         self.pts_queue.push_back(pts);
         match self.decoder.decode(annex_b) {
             Ok(Some(yuv)) => {
-                let out_pts = pop_output_pts(&mut self.pts_queue);
+                let out_pts = next_output_pts(&mut self.pts_queue, &mut self.last_out_pts);
                 let frame = yuv_to_frame(&yuv, out_pts, self.last_time_base);
                 self.update_params_from_frame(&frame);
                 self.pending.push_back(frame);
@@ -128,7 +132,7 @@ impl OpenH264Decoder {
         match self.decoder.flush_remaining() {
             Ok(frames) => {
                 for yuv in frames {
-                    let pts = pop_output_pts(&mut self.pts_queue);
+                    let pts = next_output_pts(&mut self.pts_queue, &mut self.last_out_pts);
                     owned.push(yuv_to_frame(&yuv, pts, time_base));
                 }
             }
@@ -155,6 +159,7 @@ impl OpenH264Decoder {
     fn recreate_decoder(&mut self) -> RsResult<()> {
         self.pending.clear();
         self.pts_queue.clear();
+        self.last_out_pts = None;
         self.eof = false;
         self.sps_pps_sent = false;
         self.decoder = create_decoder()?;
@@ -246,6 +251,22 @@ fn pop_output_pts(queue: &mut VecDeque<Option<i64>>) -> Option<i64> {
     } else {
         queue.pop_front().flatten()
     }
+}
+
+/// [`pop_output_pts`] after discarding stale entries: pictures leave the decoder
+/// in increasing PTS order, so a timestamp not above the previous output belongs
+/// to a packet that never produced a picture (e.g. a decode error). Left in place
+/// it would be taken "smallest first" and stamp every later picture too early,
+/// which makes the scheduler drop all of them as late.
+fn next_output_pts(queue: &mut VecDeque<Option<i64>>, last_out: &mut Option<i64>) -> Option<i64> {
+    if let Some(last) = *last_out {
+        queue.retain(|p| p.map_or(true, |p| p > last));
+    }
+    let pts = pop_output_pts(queue);
+    if pts.is_some() {
+        *last_out = pts;
+    }
+    pts
 }
 
 /// Take the next frame in display (PTS) order from `pending`.
@@ -676,6 +697,17 @@ mod tests {
         }
         let out: Vec<i64> = out.into_iter().map(Option::unwrap).collect();
         assert_eq!(out, vec![0, 1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn stale_pts_left_by_lost_pictures_are_discarded() {
+        // Packets 2 and 3 failed to produce pictures; picture 4 was output. The
+        // leftover 2 and 3 must not stamp the next picture (5).
+        let mut last = Some(4);
+        let mut q: VecDeque<Option<i64>> = VecDeque::from(vec![Some(2), Some(3), Some(5)]);
+        assert_eq!(next_output_pts(&mut q, &mut last), Some(5));
+        assert!(q.is_empty());
+        assert_eq!(last, Some(5));
     }
 
     #[test]
