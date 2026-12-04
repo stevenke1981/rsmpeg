@@ -68,6 +68,26 @@ pub fn is_annex_b(packet: &[u8]) -> bool {
     false
 }
 
+/// `true` when `packet` parses exactly as a sequence of `nal_length_size`-byte
+/// length-prefixed NAL units, each non-empty and with a clear forbidden-zero bit.
+fn is_valid_avcc(packet: &[u8], nal_length_size: usize) -> bool {
+    let mut pos = 0usize;
+    while pos < packet.len() {
+        if pos + nal_length_size > packet.len() {
+            return false;
+        }
+        let nal_size = packet[pos..pos + nal_length_size]
+            .iter()
+            .fold(0usize, |acc, &b| (acc << 8) | b as usize);
+        pos += nal_length_size;
+        if nal_size == 0 || pos + nal_size > packet.len() || packet[pos] & 0x80 != 0 {
+            return false;
+        }
+        pos += nal_size;
+    }
+    pos > 0
+}
+
 /// Read NAL length size from avcC (`lengthSizeMinusOne + 1`).
 pub fn avcc_nal_length_size(extra_data: &[u8]) -> Result<usize, H264BitstreamError> {
     let length_size = (extra_data
@@ -143,8 +163,10 @@ pub fn avcc_packet_to_annex_b(
         return Err(H264BitstreamError::InvalidNalLengthSize(nal_length_size));
     }
 
-    // Already Annex B — do not re-wrap.
-    if is_annex_b(packet) {
+    // Already Annex B — do not re-wrap. A 4-byte AVCC length of 256..=511 is
+    // `00 00 01 xx`, indistinguishable from a 3-byte start code by prefix alone,
+    // so only pass through when the bytes do not parse as valid AVCC.
+    if is_annex_b(packet) && !is_valid_avcc(packet, nal_length_size) {
         let mut out = Vec::with_capacity(packet.len() + prefix.map_or(0, <[u8]>::len));
         if let Some(p) = prefix {
             out.extend_from_slice(p);
@@ -342,6 +364,24 @@ mod tests {
         assert_eq!(avcc_nal_length_size(&avcc).unwrap(), 4);
         avcc[4] = 2;
         assert!(avcc_nal_length_size(&avcc).is_err());
+    }
+
+    #[test]
+    fn four_byte_length_256_to_511_is_not_mistaken_for_start_code() {
+        // A 506-byte P-slice: length prefix `00 00 01 FA` looks like a 3-byte
+        // start code but is valid AVCC and must be converted.
+        let mut pkt = vec![0, 0, 0x01, 0xFA, 0x41];
+        pkt.extend(std::iter::repeat(0x9a).take(505));
+        let out = avcc_packet_to_annex_b(&pkt, 4, None).unwrap();
+        assert_eq!(&out[..5], &[0, 0, 0, 1, 0x41]);
+        assert_eq!(out.len(), 4 + 506);
+    }
+
+    #[test]
+    fn genuine_annex_b_still_passes_through() {
+        let pkt = [0u8, 0, 0, 1, 0x65, 0x88, 0x84, 0x00, 0x21];
+        let out = avcc_packet_to_annex_b(&pkt, 4, None).unwrap();
+        assert_eq!(out, pkt);
     }
 
     #[test]
